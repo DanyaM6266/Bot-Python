@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>PyCloud Mini</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://jsdelivr.net"></script>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#0d1117;color:#c9d1d9;font-family:system-ui,-apple-system,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.tabs{display:flex;background:#161b22;border-bottom:1px solid #30363d}
+.tab{flex:1;padding:14px 8px;text-align:center;font-weight:700;font-size:14px;color:#8b949e;cursor:pointer;border-bottom:3px solid transparent}
+.tab.act{color:#58a6ff;border-bottom-color:#58a6ff;background:#0d1117}
+.page{flex:1;display:none;flex-direction:column;padding:14px;overflow-y:auto;gap:12px}
+.page.act{display:flex}
+.btn{background:#238636;color:#fff;border:none;padding:10px 14px;border-radius:8px;font-weight:700;font-size:14px;cursor:pointer}
+.btn.sec{background:#21262d;border:1px solid #30363d;color:#c9d1d9}
+.btn.run{background:#1f6feb}
+.btn.del{background:#da3633;padding:6px 10px;font-size:12px}
+.card{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:12px;display:flex;justify-content:space-between;align-items:center}
+.row{display:flex;gap:8px;align-items:center}
+input{background:#0d1117;border:1px solid #30363d;color:#fff;padding:10px;border-radius:8px;font-size:14px;flex:1;outline:none}
+textarea{width:100%;flex:1;min-height:180px;background:#010409;color:#7ee787;border:1px solid #30363d;border-radius:8px;padding:12px;font-family:monospace;font-size:14px;line-height:1.4;resize:none;outline:none}
+.term{flex:1;min-height:160px;background:#010409;border:1px solid #30363d;border-radius:8px;padding:10px;font-family:monospace;font-size:13px;overflow-y:auto;white-space:pre-wrap;color:#e6edf3}
+.cmdline{display:flex;gap:6px;align-items:center;background:#010409;border:1px solid #30363d;border-radius:8px;padding:6px 10px}
+.cmdline input{border:none;padding:4px;font-family:monospace;background:transparent}
+.st{font-size:12px;color:#8b949e;text-align:center}
+</style>
+</head>
+<body>
+<div class="tabs">
+  <div class="tab act" id="t_con" onclick="swTab('con')">Active Consoles 🎮</div>
+  <div class="tab" id="t_prj" onclick="swTab('prj')">Projects 📺</div>
+</div>
+
+<!-- Вкладка 1: Active Consoles -->
+<div class="page act" id="p_con">
+  <div class="row">
+    <button class="btn" style="flex:1" onclick="newConsole()">+ New Bash Console</button>
+  </div>
+  <div class="st" id="py_status">⏳ Загрузка ядра Python...</div>
+  <div id="con_list" style="display:flex;flex-direction:column;gap:8px"></div>
+  <div id="con_win" style="display:none;flex:1;flex-direction:column;gap:8px">
+    <div class="row" style="justify-content:space-between">
+      <b id="con_title" style="color:#58a6ff">bash ~</b>
+      <button class="btn sec" style="padding:5px 10px;font-size:12px" onclick="closeConsole()">← К списку</button>
+    </div>
+    <div class="term" id="term_out"></div>
+    <div class="cmdline">
+      <span style="color:#7ee787;font-family:monospace">$</span>
+      <input id="bash_in" placeholder="python main.py или ls..." onkeydown="if(event.key==='Enter')runBash()">
+      <button class="btn run" style="padding:6px 12px" onclick="runBash()">↵</button>
+    </div>
+  </div>
+</div>
+
+<!-- Вкладка 2: Projects -->
+<div class="page" id="p_prj">
+  <div id="prj_list_view" style="display:flex;flex-direction:column;gap:10px">
+    <div class="row">
+      <input id="new_fname" placeholder="Имя файла (например, bot.py)">
+      <button class="btn" onclick="createProject()">+ Создать</button>
+    </div>
+    <div id="prj_list" style="display:flex;flex-direction:column;gap:8px"></div>
+  </div>
+
+  <div id="prj_edit_view" style="display:none;flex:1;flex-direction:column;gap:10px">
+    <div class="row" style="justify-content:space-between">
+      <b id="edit_fname" style="color:#ffd60a;font-family:monospace">main.py</b>
+      <button class="btn sec" style="padding:5px 10px;font-size:12px" onclick="closeEditor()">← Проекты</button>
+    </div>
+    <textarea id="code_area" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="btn sec" style="flex:1" onclick="saveCode()">Save</button>
+      <button class="btn run" style="flex:1" onclick="runProjectCode()">>>> Run</button>
+    </div>
+    <div class="term" id="run_out" style="max-height:160px">Вывод программы появится здесь...</div>
+  </div>
+</div>
+<script>
+const tg=window.Telegram&&window.Telegram.WebApp;
+if(tg){tg.ready();tg.expand();if(tg.disableVerticalSwipes)tg.disableVerticalSwipes();}
+
+let py=null,pyReady=false;
+let files={"main.py":"print('Привет из Python Mini App!')\nfor i in range(1, 4):\n    print('Шаг:', i)"};
+let consoles=[{id:1,name:"bash-console-1",log:"PyCloud Bash v1.0\nВведи 'help' для списка команд.\n\n"}];
+let actConId=null,curFile=null;
+
+try{
+  const sf=JSON.parse(localStorage.getItem("py_files")||"null");
+  if(sf&&Object.keys(sf).length)files=sf;
+}catch(e){}
+
+function syncStore(){
+  try{localStorage.setItem("py_files",JSON.stringify(files));}catch(e){}
+  if(pyReady&&py){
+    for(const[k,v]of Object.entries(files)){
+      try{py.FS.writeFile(k,v);}catch(e){}
+    }
+  }
+}
+
+async function initPy(){
+  try{
+    py=await loadPyodide();
+    pyReady=true;
+    syncStore();
+    document.getElementById("py_status").innerText="✅ Python 3 готов к работе";
+  }catch(e){
+    document.getElementById("py_status").innerText="❌ Ошибка загрузки Python: "+e.message;
+  }
+}
+
+function swTab(t){
+  document.getElementById("t_con").classList.toggle("act",t==="con");
+  document.getElementById("t_prj").classList.toggle("act",t==="prj");
+  document.getElementById("p_con").classList.toggle("act",t==="con");
+  document.getElementById("p_prj").classList.toggle("act",t==="prj");
+  if(t==="con")renderConsoles();
+  else renderProjects();
+}
+
+/* --- PROJECTS --- */
+function renderProjects(){
+  const el=document.getElementById("prj_list");
+  const names=Object.keys(files);
+  if(!names.length){el.innerHTML="<div class='st'>Пока нет файлов. Создай первый!</div>";return;}
+  el.innerHTML=names.map(n=>`
+    <div class="card">
+      <div onclick="openEditor('${n}')" style="flex:1;cursor:pointer">
+        <b style="color:#58a6ff;font-family:monospace">📄 ${n}</b>
+        <div style="font-size:11px;color:#8b949e">${files[n].length} симв.</div>
+      </div>
+      <button class="btn del" onclick="delProject('${n}')">✕</button>
+    </div>`).join("");
+}
+
+function createProject(){
+  let name=document.getElementById("new_fname").value.trim();
+  if(!name)return;
+  if(!name.endsWith(".py"))name+=".py";
+  if(!files[name])files[name]="# "+name+"\nprint('Hello, "+name+"!')\n";
+  document.getElementById("new_fname").value="";
+  syncStore();
+  openEditor(name);
+}
+
+function delProject(n){
+  delete files[n];
+  if(pyReady&&py){try{py.FS.unlink(n);}catch(e){}}
+  syncStore();
+  renderProjects();
+}
+
+function openEditor(n){
+  curFile=n;
+  document.getElementById("prj_list_view").style.display="none";
+  document.getElementById("prj_edit_view").style.display="flex";
+  document.getElementById("edit_fname").innerText=n;
+  document.getElementById("code_area").value=files[n]||"";
+  document.getElementById("run_out").innerText="Готово к запуску...";
+}
+
+function closeEditor(){
+  curFile=null;
+  document.getElementById("prj_edit_view").style.display="none";
+  document.getElementById("prj_list_view").style.display="flex";
+  renderProjects();
+}
+
+function saveCode(){
+  if(!curFile)return;
+  files[curFile]=document.getElementById("code_area").value;
+  syncStore();
+  const out=document.getElementById("run_out");
+  out.style.color="#7ee787";
+  out.innerText="💾 Файл "+curFile+" сохранён!";
+}
+
+async function execPython(code){
+  if(!pyReady)return"⏳ Python ещё загружается, подожди пару секунд...";
+  let output="";
+  py.setStdout({batched:(s)=>{output+=s+"\n";}});
+  py.setStderr({batched:(s)=>{output+="[ERR] "+s+"\n";}});
+  try{
+    await py.runPythonAsync(code);
+    return output||"(Программа выполнена без вывода)";
+  }catch(err){
+    return output+"\n"+err.toString();
+  }
+}
+
+async function runProjectCode(){
+  saveCode();
+  const out=document.getElementById("run_out");
+  out.style.color="#e6edf3";
+  out.innerText=">>> Запуск "+curFile+"...\n";
+  const res=await execPython(files[curFile]);
+  out.innerText=">>> Запуск "+curFile+"...\n"+res;
+}
+
+/* --- ACTIVE CONSOLES --- */
+function renderConsoles(){
+  const el=document.getElementById("con_list");
+  el.innerHTML=consoles.map(c=>`
+    <div class="card">
+      <div onclick="openConsole(${c.id})" style="flex:1;cursor:pointer">
+        <b style="color:#7ee787">>_ ${c.name}</b>
+        <div style="font-size:11px;color:#8b949e">Нажми, чтобы открыть терминал</div>
+      </div>
+      <button class="btn del" onclick="killConsole(${c.id})">Kill</button>
+    </div>`).join("");
+}
+
+function newConsole(){
+  const id=Date.now();
+  const num=consoles.length+1;
+  consoles.push({id,name:"bash-console-"+num,log:"Новая bash-консоль #"+num+"\nВведи 'help' для команд.\n\n"});
+  renderConsoles();
+  openConsole(id);
+}
+
+function killConsole(id){
+  consoles=consoles.filter(c=>c.id!==id);
+  if(actConId===id)closeConsole();
+  else renderConsoles();
+}
+
+function openConsole(id){
+  actConId=id;
+  const c=consoles.find(x=>x.id===id);
+  if(!c)return;
+  document.getElementById("con_list").style.display="none";
+  document.getElementById("con_win").style.display="flex";
+  document.getElementById("con_title").innerText=">_ "+c.name;
+  const t=document.getElementById("term_out");
+  t.innerText=c.log;
+  t.scrollTop=t.scrollHeight;
+}
+
+function closeConsole(){
+  actConId=null;
+  document.getElementById("con_win").style.display="none";
+  document.getElementById("con_list").style.display="flex";
+  renderConsoles();
+}
+
+async function runBash(){
+  const inp=document.getElementById("bash_in");
+  const cmd=inp.value.trim();
+  if(!cmd||!actConId)return;
+  inp.value="";
+  const c=consoles.find(x=>x.id===actConId);
+  c.log+="$ "+cmd+"\n";
+
+  const parts=cmd.split(/\s+/);
+  const base=parts[0],arg=parts[1];
+
+  if(base==="help"){
+    c.log+="Доступные команды:\n  ls              - список файлов\n  cat <файл>      - показать код файла\n  python <файл>   - запустить .py файл\n  rm <файл>       - удалить файл\n  clear           - очистить экран\n\n";
+  }else if(base==="clear"){
+    c.log="";
+  }else if(base==="ls"){
+    const list=Object.keys(files);
+    c.log+=(list.length?list.join("  "):"(папка пуста)")+"\n\n";
+  }else if(base==="cat"){
+    if(!arg||!files[arg])c.log+="cat: файл не найден\n\n";
+    else c.log+=files[arg]+"\n\n";
+  }else if(base==="rm"){
+    if(!arg||!files[arg])c.log+="rm: файл не найден\n\n";
+    else{delProject(arg);c.log+="Удалён: "+arg+"\n\n";}
+  }else if(base==="python"||base==="python3"){
+    if(!arg)c.log+="Укажи имя файла: python main.py\n\n";
+    else if(!files[arg])c.log+="python: can't open file '"+arg+"'\n\n";
+    else{
+      const out=await execPython(files[arg]);
+      c.log+=out+"\n\n";
+    }
+  }else{
+    c.log+="bash: "+base+": command not found (введи help)\n\n";
+  }
+
+  const t=document.getElementById("term_out");
+  t.innerText=c.log;
+  t.scrollTop=t.scrollHeight;
+}
+
+renderConsoles();
+renderProjects();
+initPy();
+</script>
+</body>
+</html>
